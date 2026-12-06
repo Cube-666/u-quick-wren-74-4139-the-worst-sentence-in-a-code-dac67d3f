@@ -1,0 +1,1 @@
+{"description":"Picks the single most painful sentence someone could hear in a code review, scored against the judge's criteria, and writes it to /output/entry.txt.","license":"MIT","main":"main.ts","name":"worst-sentence-code-review","private":true,"type":"module","version":"1.0.0"}
