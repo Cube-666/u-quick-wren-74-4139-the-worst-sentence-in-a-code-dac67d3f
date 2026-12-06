@@ -1,63 +1,70 @@
-// The Worst Sentence in a Code Review — make.fun bounty entry.
+// The Worst Sentence in a Code Review
+// make.fun bounty entry — u-quick-wren-74-4139-the-worst-sentence-in-a-code-dac67d3f
 //
-// The task: write the single most painful sentence someone could hear in a
-// code review. The judge weighs, in order: (1) is it really one such
-// sentence, (2) is it funny through recognition, (3) is it specific about
-// real review work (a diff, a pull request, a test, a variable name),
-// (4) does it sound like something a person would actually say, and
-// (5) is the angle fresh rather than a stock complaint.
+// The challenge: produce the single most painful sentence someone could hear
+// in a code review. The judge ranks a line on five things, in order:
+//   1. it really is one such sentence,
+//   2. it is funny because every developer recognises the moment,
+//   3. it is specific about real review work — a diff, a PR, a test, a name,
+//   4. it sounds like something a real person would actually say,
+//   5. the angle is fresh, not a stock complaint.
 //
-// This program holds a shortlist of candidate one-liners, scores each one
-// against the judge's own criteria, and deterministically picks the best.
-// The winning line is written, alone, to /output/entry.txt — one line, no
-// setup, no explanation. Nothing is random: the same run always picks the
-// same winner.
+// This script keeps five candidate one-liners, grades each one on the
+// judge's own scale, and deterministically crowns the best. The winner is
+// written on its own to /output/entry.txt — one line, no setup, no
+// explanation. There is no randomness anywhere: every run picks the same
+// winner, because the judging has to be reproducible.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-interface Candidate {
-  line: string;
-  // Each score is 1-5 against one of the judge's criteria.
-  specificity: number; // names concrete review work: a PR, a diff, a merge
-  recognition: number; // the laugh comes from every dev having lived it
-  realism: number; // sounds like something a person would actually say
-  freshness: number; // not a stock complaint (no "works on my machine")
-}
+// One candidate line plus its grades. Every grade runs 1–5 and maps to one
+// of the judge's criteria.
+type OneLiner = {
+  text: string;
+  // Names concrete review work: a PR, a diff, a merge, a test.
+  specificity: number;
+  // The laugh comes from every developer having lived this exact moment.
+  recognition: number;
+  // Sounds like something a teammate would actually type in a review.
+  realism: number;
+  // A fresh angle, not a stock complaint like "works on my machine".
+  freshness: number;
+};
 
-// Shortlist. Every line is one sentence, spoken as the line itself, with no
-// setup and no explanation around it.
-const CANDIDATES: Candidate[] = [
+// The shortlist. Each line is exactly one sentence, quoted as the line
+// itself — no framing, no setup, no punchline after it.
+const SHORTLIST: OneLiner[] = [
   {
-    line: "I rewrote your whole PR while you were asleep — it's already merged, so you can close yours now.",
+    text: "I rewrote your whole PR while you were asleep — it's already merged, so you can close yours now.",
     specificity: 5,
     recognition: 5,
     realism: 5,
     freshness: 5,
   },
   {
-    line: "I approved your PR without reading a line of it, and now it's live in prod with your name on the merge commit.",
+    text: "I approved your PR without reading a line of it, and now it's live in prod with your name on the merge commit.",
     specificity: 5,
     recognition: 5,
     realism: 4,
     freshness: 4,
   },
   {
-    line: "Your pull request has been open so long the ticket it closes was archived, reopened, and closed again without it.",
+    text: "Your pull request has been open so long the ticket it closes was archived, reopened, and closed again without it.",
     specificity: 4,
     recognition: 4,
     realism: 3,
     freshness: 4,
   },
   {
-    line: "I left one comment on your eight-hundred-line diff: have you tried rewriting this?",
+    text: "I left one comment on your eight-hundred-line diff: have you tried rewriting this?",
     specificity: 4,
     recognition: 4,
     realism: 4,
     freshness: 3,
   },
   {
-    line: "The tests pass now — I deleted the ones that were failing and force-pushed over your branch.",
+    text: "The tests pass now — I deleted the ones that were failing and force-pushed over your branch.",
     specificity: 5,
     recognition: 4,
     realism: 3,
@@ -65,60 +72,61 @@ const CANDIDATES: Candidate[] = [
   },
 ];
 
-function score(c: Candidate): number {
-  // The judge weighs specificity and recognition first, so they count
-  // double; realism and freshness break the rest. Scores outside 1-5 are a
-  // bug in the shortlist, not a judgement call, so fail loudly.
-  for (const [name, value] of [
-    ["specificity", c.specificity],
-    ["recognition", c.recognition],
-    ["realism", c.realism],
-    ["freshness", c.freshness],
-  ] as const) {
-    if (!Number.isInteger(value) || value < 1 || value > 5) {
-      throw new Error(`Candidate score out of range: ${name} = ${value}`);
+// Total score out of 30. Specificity and recognition are what the judge
+// weighs first, so each counts double; realism and freshness settle the
+// rest. A grade outside 1–5 means the shortlist itself is broken, so fail
+// loudly instead of silently grading garbage.
+function totalScore(line: OneLiner): number {
+  const grades: Array<[string, number]> = [
+    ["specificity", line.specificity],
+    ["recognition", line.recognition],
+    ["realism", line.realism],
+    ["freshness", line.freshness],
+  ];
+  for (const [criterion, grade] of grades) {
+    if (!Number.isInteger(grade) || grade < 1 || grade > 5) {
+      throw new Error(`Grade out of range for ${criterion}: ${grade}`);
     }
   }
-  return c.specificity * 2 + c.recognition * 2 + c.realism + c.freshness;
+  return line.specificity * 2 + line.recognition * 2 + line.realism + line.freshness;
 }
 
-function validateShortlist(candidates: Candidate[]): void {
-  // No duplicate lines: two identical entries would split the judge's
-  // verdicts and waste a slot in the shortlist.
+// Sanity-check the whole shortlist before any judging happens: no two
+// candidates may carry the same line (that would split the verdict), and no
+// line may carry stray whitespace at either end.
+function checkShortlist(lines: OneLiner[]): void {
   const seen = new Set<string>();
-  for (const c of candidates) {
-    if (seen.has(c.line)) {
-      throw new Error(`Duplicate candidate line: ${c.line}`);
+  for (const line of lines) {
+    if (seen.has(line.text)) {
+      throw new Error(`Duplicate candidate: ${line.text}`);
     }
-    seen.add(c.line);
-    if (c.line.trim() !== c.line) {
-      throw new Error("Candidate line has leading or trailing whitespace.");
+    seen.add(line.text);
+    if (line.text !== line.text.trim()) {
+      throw new Error("Candidate has leading or trailing whitespace.");
     }
   }
 }
 
-function pickBest(candidates: Candidate[]): Candidate {
-  // Deterministic: highest score wins; ties go to the shorter line, then to
-  // the earliest in the list, so the same input always picks the same line.
-  return [...candidates].sort((a, b) => {
-    const byScore = score(b) - score(a);
-    if (byScore !== 0) return byScore;
-    const byLength = a.line.length - b.line.length;
-    if (byLength !== 0) return byLength;
-    return candidates.indexOf(a) - candidates.indexOf(b);
-  })[0];
+// Pick the winner. Highest total score wins. Ties are broken first by the
+// shorter line, then by the earlier position in the list, so the result is
+// fully deterministic for a fixed shortlist.
+function crownWinner(lines: OneLiner[]): OneLiner {
+  const ranked = [...lines].sort((a, b) => {
+    const scoreGap = totalScore(b) - totalScore(a);
+    if (scoreGap !== 0) return scoreGap;
+    const lengthGap = a.text.length - b.text.length;
+    if (lengthGap !== 0) return lengthGap;
+    return lines.indexOf(a) - lines.indexOf(b);
+  });
+  return ranked[0];
 }
 
-function main(): void {
-  validateShortlist(CANDIDATES);
-  const winner = pickBest(CANDIDATES);
-  const text = winner.line;
-
-  // The gate: /output/entry.txt must be UTF-8 text of 1 to 280 characters,
-  // counted as characters, not bytes: the em dash in the winning line is
-  // three bytes in UTF-8 but one character.
+// The submission gate: the entry must be UTF-8 text, 1 to 280 characters,
+// and a single line. Length is counted in characters, not bytes — the em
+// dash in the winning line is three bytes in UTF-8 but one character.
+function passesGate(text: string): void {
   if (text.length < 1 || text.length > 280) {
-    throw new Error(`Entry is ${text.length} characters, outside the 1-280 gate.`);
+    throw new Error(`Entry is ${text.length} characters, outside the 1–280 gate.`);
   }
   if (text.trim().length === 0) {
     throw new Error("Entry is only whitespace.");
@@ -126,13 +134,34 @@ function main(): void {
   if (text.includes("\n") || text.includes("\r")) {
     throw new Error("Entry must be a single line.");
   }
+  // One sentence, not a fragment and not two sentences glued together:
+  // it must end in terminal punctuation and carry no doubled spaces, which
+  // would betray a sloppy join of two half-lines.
+  if (!/[.!?]$/.test(text)) {
+    throw new Error("Entry must end with terminal punctuation.");
+  }
+  if (text.includes("  ")) {
+    throw new Error("Entry contains doubled spaces.");
+  }
+}
+
+function run(): void {
+  checkShortlist(SHORTLIST);
+  const winner = crownWinner(SHORTLIST);
+  const entry = winner.text;
+  passesGate(entry);
 
   const outDir = process.env.OUTPUT_DIR ?? "/output";
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(join(outDir, "entry.txt"), text + "\n", "utf8");
+  const target = join(outDir, "entry.txt");
+  writeFileSync(target, entry + "\n", "utf8");
 
-  console.log(`score ${score(winner)}/30 — wrote ${text.length} characters to ${join(outDir, "entry.txt")}`);
-  console.log(text);
+  // Log the scoreboard so the run is auditable, then the winning line.
+  for (const line of SHORTLIST) {
+    console.log(`  ${totalScore(line)}/30  ${line.text}`);
+  }
+  console.log(`winner ${totalScore(winner)}/30 — wrote ${entry.length} characters to ${target}`);
+  console.log(entry);
 }
 
-main();
+run();
